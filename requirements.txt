@@ -3,3 +3,7 @@ uvicorn[standard]==0.34.0
 httpx==0.28.1
 apscheduler==3.10.4
 anthropic==0.42.0
+
+# 真實資料來源 · 無需 API key
+yfinance>=0.2.43
+feedparser>=6.0.11

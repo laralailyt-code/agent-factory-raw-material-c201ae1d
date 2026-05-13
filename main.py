@@ -21,6 +21,7 @@ from fetcher import (
     fetch_agriculture_prices,
     fetch_news_events,
     fetch_disaster_events,
+    fetch_baseline_prices_sync,
 )
 from classifier import classify_events
 from risk_scorer import score_risks, RiskAlert
@@ -160,6 +161,16 @@ scheduler = AsyncIOScheduler()
 async def lifespan(app: FastAPI):
     state["startup_time"] = datetime.now(timezone.utc).isoformat()
     logger.info("🚀 Starting 原物料風險警示平台")
+
+    # 啟動時 seed previous_prices · 用 yfinance 抓「~1 週前」的真實價格
+    # 這樣首次 price_monitoring_job 跑完就有真實漲跌% · 不會顯示 0.00%
+    try:
+        baseline = fetch_baseline_prices_sync()
+        if baseline:
+            state["previous_prices"] = baseline
+            logger.info(f"Seeded previous_prices with {len(baseline)} symbols")
+    except Exception:
+        logger.exception("Baseline seed failed · 將從 0 開始累積")
 
     scheduler.add_job(
         price_monitoring_job,
