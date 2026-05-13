@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import FastAPI
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 
@@ -191,6 +191,147 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+
+
+DASHBOARD_HTML = """<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>原物料風險警示平台</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: ui-sans-serif, system-ui, "Noto Sans TC", sans-serif; }
+  @keyframes pulse-dot { 0%,100% { opacity:1; transform:scale(1);} 50% { opacity:0.5; transform:scale(1.4);} }
+  .live-dot { animation: pulse-dot 2s ease-in-out infinite; }
+</style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-slate-50 via-white to-violet-50/40">
+<main class="max-w-6xl mx-auto px-6 py-12 lg:py-16">
+  <header class="mb-10">
+    <div class="flex items-center gap-2 mb-3">
+      <span class="inline-block w-2 h-2 rounded-full bg-emerald-500 live-dot"></span>
+      <span class="text-[11px] font-bold tracking-[0.15em] uppercase text-emerald-600" id="last-updated">Live</span>
+    </div>
+    <h1 class="text-4xl lg:text-5xl font-bold text-slate-900 tracking-tight mb-2">原物料風險警示平台</h1>
+    <p class="text-slate-600">Real-time raw material risk monitoring &amp; alerting · Powered by Claude Sonnet 4.5</p>
+  </header>
+
+  <section class="relative overflow-hidden rounded-2xl bg-gradient-to-br from-violet-600 via-purple-600 to-indigo-600 text-white shadow-xl shadow-violet-500/20 mb-12">
+    <div class="absolute -top-24 -right-24 w-72 h-72 bg-white/10 rounded-full blur-3xl pointer-events-none"></div>
+    <div class="relative p-8 lg:p-10">
+      <div class="flex items-center gap-2 mb-5">
+        <span class="text-2xl">✨</span>
+        <span class="text-[11px] font-bold tracking-[0.15em] uppercase text-white/85">即時風險摘要</span>
+      </div>
+      <h2 class="text-2xl lg:text-3xl font-bold leading-snug mb-4" id="active-alerts-count">載入中...</h2>
+      <p class="text-base text-white/90" id="alert-summary">系統每 5 分鐘抓商品價 · 每 15 分鐘掃新聞 · 即時計算風險分數推 Slack / Telegram</p>
+    </div>
+  </section>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-10">
+    <div class="bg-white rounded-2xl p-6 ring-1 ring-slate-200 shadow-sm">
+      <h3 class="text-sm font-bold text-slate-500 uppercase tracking-widest mb-4">最新商品價</h3>
+      <div id="prices" class="space-y-2 text-sm">載入中...</div>
+    </div>
+    <div class="bg-white rounded-2xl p-6 ring-1 ring-slate-200 shadow-sm">
+      <h3 class="text-sm font-bold text-slate-500 uppercase tracking-widest mb-4">風險分類熱圖</h3>
+      <div id="heatmap" class="space-y-2 text-sm">載入中...</div>
+    </div>
+  </div>
+
+  <section class="mb-10">
+    <h2 class="text-xl font-bold text-slate-900 mb-4">📰 近期事件</h2>
+    <div id="events" class="space-y-4">載入中...</div>
+  </section>
+
+  <footer class="mt-16 pt-6 border-t border-slate-200 text-center text-xs text-slate-400">
+    Agent Factory 自動產出 · 一句話 → 5 個 agent 接力 → 上線的 AI 產品
+    <br>Powered by Claude Opus 4.6 · 部署於 Render
+    <br><a href="/docs" class="text-violet-600 hover:underline">API 互動文件 (Swagger)</a> · <a href="/api/dashboard" class="text-violet-600 hover:underline">原始 JSON</a>
+  </footer>
+</main>
+
+<script>
+const SEVERITY = {
+  critical: { color: "bg-rose-100 text-rose-700 ring-rose-200", icon: "🔴" },
+  high:     { color: "bg-rose-50 text-rose-700 ring-rose-200", icon: "🔴" },
+  medium:   { color: "bg-amber-50 text-amber-700 ring-amber-200", icon: "🟡" },
+  low:      { color: "bg-emerald-50 text-emerald-700 ring-emerald-200", icon: "🟢" },
+};
+const CAT_NAME = { energy: "能源", metals: "金屬", agriculture: "農產", rare_earth: "稀土" };
+
+async function loadDashboard() {
+  try {
+    const r = await fetch("/api/dashboard");
+    const d = await r.json();
+    document.getElementById("last-updated").textContent = "Live · " + new Date(d.generated_at).toLocaleString("zh-TW");
+
+    const alertsN = (d.active_alerts || []).length;
+    document.getElementById("active-alerts-count").textContent = alertsN > 0
+      ? `🚨 ${alertsN} 個 active alert 待處理`
+      : "✅ 目前無 active alert · 系統監控中";
+
+    // Prices
+    const prices = d.latest_prices || {};
+    const pe = document.getElementById("prices");
+    pe.innerHTML = Object.entries(prices).map(([sym, v]) =>
+      `<div class="flex justify-between"><span class="font-mono text-slate-700">${sym}</span><span class="font-bold">${v.toLocaleString()}</span></div>`
+    ).join("") || "<div class='text-slate-400'>(尚未抓到價格)</div>";
+
+    // Heatmap
+    const hm = d.risk_heatmap || {};
+    const he = document.getElementById("heatmap");
+    he.innerHTML = Object.entries(hm).map(([cat, info]) => {
+      const max = info.max_abs_change || 0;
+      const tone = max > 5 ? SEVERITY.high : max > 2 ? SEVERITY.medium : SEVERITY.low;
+      return `<div class="flex justify-between items-center p-2 rounded-lg ring-1 ${tone.color}">
+        <span>${tone.icon} ${CAT_NAME[cat] || cat}</span>
+        <span class="font-bold">${max.toFixed(2)}%</span>
+      </div>`;
+    }).join("");
+
+    // Events
+    const ev = document.getElementById("events");
+    const events = d.recent_events || [];
+    if (events.length === 0) {
+      ev.innerHTML = "<div class='text-slate-400'>(尚未抓到新聞事件)</div>";
+    } else {
+      ev.innerHTML = events.slice(0, 10).map(e => {
+        const sev = SEVERITY[e.severity] || SEVERITY.medium;
+        return `<article class="bg-white rounded-2xl p-5 ring-1 ring-slate-200 shadow-sm">
+          <div class="flex items-start justify-between gap-3 mb-2">
+            <h3 class="font-bold text-slate-900">${e.title || "(no title)"}</h3>
+            <span class="text-xs font-bold px-2 py-1 rounded-full ring-1 ${sev.color} whitespace-nowrap">
+              ${sev.icon} ${e.severity || "?"}
+            </span>
+          </div>
+          <p class="text-sm text-slate-600 mb-2">${e.description || ""}</p>
+          <div class="flex gap-2 flex-wrap text-xs text-slate-500">
+            <span>📅 ${e.published_at ? new Date(e.published_at).toLocaleString("zh-TW") : "?"}</span>
+            <span>📰 ${e.source_name || "?"}</span>
+            ${(e.affected_categories || []).map(c => `<span class="px-2 py-0.5 bg-violet-50 text-violet-700 rounded-full">${CAT_NAME[c] || c}</span>`).join("")}
+            ${(e.affected_symbols || []).map(s => `<span class="px-2 py-0.5 bg-slate-100 text-slate-700 rounded-full font-mono">${s}</span>`).join("")}
+          </div>
+          ${e.suggested_action ? `<div class="mt-3 p-3 rounded-xl bg-amber-50 ring-1 ring-amber-200 text-xs">💡 <strong>${e.suggested_action}</strong></div>` : ""}
+        </article>`;
+      }).join("");
+    }
+  } catch (err) {
+    document.getElementById("active-alerts-count").textContent = "❌ 載入失敗: " + err.message;
+  }
+}
+loadDashboard();
+setInterval(loadDashboard, 30000);
+</script>
+</body>
+</html>"""
+
+
+@app.get("/", response_class=HTMLResponse)
+async def root() -> HTMLResponse:
+    """HTML dashboard · 給人看的 · /api/dashboard 是給機器看的 JSON。"""
+    return HTMLResponse(DASHBOARD_HTML)
 
 
 @app.get("/api/health")
