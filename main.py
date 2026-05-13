@@ -57,7 +57,10 @@ async def price_monitoring_job() -> None:
     """Runs every 5 minutes – fetches commodity prices & scores risks."""
     logger.info("⏰ Running price monitoring job")
     try:
-        state["previous_prices"] = dict(state["latest_prices"])
+        # 只有當 latest_prices 已經有資料時才更新 previous
+        # (防止首次跑時把 lifespan seed 的 baseline 覆蓋成空 dict)
+        if state["latest_prices"]:
+            state["previous_prices"] = dict(state["latest_prices"])
 
         oil = await fetch_oil_prices()
         metals = await fetch_metal_prices()

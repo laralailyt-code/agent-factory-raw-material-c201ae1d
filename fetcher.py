@@ -12,6 +12,7 @@ import logging
 import random
 from datetime import datetime, timezone, timedelta
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -142,7 +143,9 @@ async def fetch_news_events() -> list[dict[str, Any]]:
         import feedparser  # lazy import
         async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
             for category, query in NEWS_QUERIES:
-                url = f"https://news.google.com/rss/search?q={query.replace(' ', '+')}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant"
+                # URL-encode 中文 query · 不然 Google 會回 400
+                encoded = quote(query, safe="")
+                url = f"https://news.google.com/rss/search?q={encoded}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant"
                 try:
                     resp = await client.get(url)
                     feed = feedparser.parse(resp.content)
